@@ -267,6 +267,32 @@ describe('independent summary queries', () => {
       'maxResponseBytes',
     )
     expect(adapter.closed).toBe(true)
+    expect(input.record).toHaveBeenCalledTimes(2)
+  })
+  it('accepts a complete report with large private replay data on its finish', async () => {
+    const { ctx, adapter, input } = await setup()
+    const replayState = { response: {}, blocks: [{ thinkingSignature: 'x'.repeat(96 * 1024) }, {}] }
+    adapter.chunks = [
+      { type: 'block-end', index: 0, block: { type: 'reasoning', text: '' } },
+      { type: 'block-end', index: 1, block: { type: 'text', text: JSON.stringify(summary) } },
+      { type: 'finish', reason: { kind: 'stop' }, replayState },
+    ]
+    await expect(summarizeReport(ctx.llm, input, new AbortController().signal)).resolves.toEqual(summary)
+    expect(input.record).toHaveBeenCalledTimes(1)
+    expect(adapter.chunks.at(-1)).toHaveProperty('replayState', replayState)
+  })
+  it('retries an oversized report with the original evidence and a smaller token ceiling', async () => {
+    const { ctx, adapter, input } = await setup()
+    input.settings.maxResponseBytes = 512
+    input.request.messages = [{ role: 'user', content: [{ type: 'text', text: 'Saved evidence.' }] }]
+    input.record.mockImplementationOnce(async () => {
+      adapter.chunks = [{ type: 'text-delta', index: 0, text: '任'.repeat(171) }]
+    }).mockImplementationOnce(async () => { adapter.chunks = chunks })
+    await expect(summarizeReport(ctx.llm, input, new AbortController().signal)).resolves.toEqual(summary)
+    const [first, retry] = input.record.mock.calls.map(([request]) => request)
+    expect(retry?.messages.slice(0, -1)).toEqual(first?.messages)
+    expect(retry?.maxTokens).toBe(2048)
+    expect(input.record).toHaveBeenCalledTimes(2)
   })
   it('does not dispatch after cancellation during request recording', async () => {
     const { ctx, adapter, input } = await setup()

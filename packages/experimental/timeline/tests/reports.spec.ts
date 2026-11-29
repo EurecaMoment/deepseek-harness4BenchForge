@@ -656,6 +656,23 @@ describe('background summaries through a real agent loop', () => {
     await f.waitRecords('plugin:timeline/report')
     expect(f.reports()[0]?.summary).toEqual(summary)
   })
+  it('retains failed coverage and clears the visible size error when a complete report is saved', async () => {
+    const adapter = new Adapter()
+    adapter.answers = ['任'.repeat(200), '任'.repeat(200)]
+    const f = await running({ maxResponseBytes: 512 }, adapter)
+    await vi.advanceTimersByTimeAsync(60000)
+    await f.waitRecords('plugin:timeline/failure')
+    const session = f.agent.session
+    expect(f.ctx.timeline.stateOf(session).view.error).toContain('maxResponseBytes')
+    expect(f.reports()).toHaveLength(0)
+    expect(f.ctx.timeline.stateOf(session).covered).toBe(0)
+    await vi.advanceTimersByTimeAsync(60000)
+    await f.waitRecords('plugin:timeline/report')
+    expect(f.reports()).toHaveLength(1)
+    expect(f.reports()[0]).toMatchObject({ covered: 1, toolCount: 1, summary })
+    expect(f.ctx.timeline.stateOf(session).view.error).toBeNull()
+    expect(f.records.filter(record => record.type === 'plugin:timeline/failure')).toHaveLength(1)
+  })
   it('hard-codes no activity without calling the model, including later empty intervals', async () => {
     const adapter = new Adapter()
     adapter.calls = 0

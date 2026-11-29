@@ -22,6 +22,12 @@ interface SummaryInput {
   record: (request: StoredRequest) => Promise<void>
 }
 
+class ReportSizeError extends Error {
+  constructor(readonly maxTokens: number, bytes: number, limit: number) {
+    super(`Timeline response exceeded maxResponseBytes (${bytes} > ${limit} bytes)`)
+  }
+}
+
 /**
  * Query and validate one tool-free report, recording each request before dispatch.
  * @param llm - the model service used to generate the report.
@@ -80,7 +86,7 @@ export async function summarizeReport(
         system: style,
         messages: [{ role: 'user', content: [{ type: 'text', text: question }] }],
       }
-  const query = async (request: StoredRequest): Promise<string> => {
+  const query = async (request: StoredRequest, tokenLimit = settings.reportMaxTokens): Promise<string> => {
     // The report envelope owns its controls; only its message prefix comes from the main task.
     signal.throwIfAborted()
     const prepared = await llm.prepareCall(
@@ -93,7 +99,7 @@ export async function summarizeReport(
           throw new Error(`Timeline report model ${route.model} does not support reasoning effort "${requested}".`)
         return {
           ...(effort === undefined ? {} : { reasoningEffort: effort }),
-          maxTokens: Math.min(model.defaultMaxTokens ?? settings.reportMaxTokens, settings.reportMaxTokens),
+          maxTokens: Math.min(model.defaultMaxTokens ?? tokenLimit, tokenLimit),
         }
       },
     )
@@ -105,9 +111,12 @@ export async function summarizeReport(
     const blockBytes = new Map<number, number>()
     let bytes = 0
     let finished = false
-    for await (const chunk of prepared.stream({ ...resolved, signal })) {
+    for await (const event of prepared.stream({ ...resolved, signal })) {
       signal.throwIfAborted()
       if (finished) throw new Error('Timeline summary emitted data after its terminal finish')
+      // Auxiliary reports never replay their model response. A provider can attach
+      // a large encrypted reasoning signature to the finish of a very short report.
+      const chunk = event.type === 'finish' ? { type: 'finish' as const, reason: event.reason } : event
       // Count content bytes, not JSON framing repeated for each tiny stream delta.
       if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta') {
         const size = Buffer.byteLength(chunk.text, 'utf8')
@@ -121,7 +130,8 @@ export async function summarizeReport(
         bytes += Math.max(0, size - (blockBytes.get(chunk.index) ?? 0))
         blockBytes.set(chunk.index, size)
       } else bytes += Buffer.byteLength(JSON.stringify(chunk), 'utf8')
-      if (bytes > settings.maxResponseBytes) throw new Error('Timeline response exceeded maxResponseBytes')
+      if (bytes > settings.maxResponseBytes)
+        throw new ReportSizeError(resolved.maxTokens ?? tokenLimit, bytes, settings.maxResponseBytes)
       if (
         chunk.type === 'tool-call-delta' ||
         (chunk.type === 'block-start' && chunk.blockType === 'tool-call') ||
@@ -144,7 +154,17 @@ export async function summarizeReport(
       .map(block => block.text)
       .join('')
   }
-  const text = await query(request)
+  const text = await query(request).catch((error: unknown) => {
+    if (!(error instanceof ReportSizeError) || error.maxTokens <= 1) throw error
+    // Retry once with all original evidence. Never parse or save a partial stream.
+    return query({
+      ...request,
+      messages: [
+        ...request.messages,
+        { role: 'user', content: [{ type: 'text', text: 'The previous report exceeded the response limit. Write a shorter JSON report. Use one concise sentence for each distinct result.' }] },
+      ],
+    }, Math.floor(error.maxTokens / 2))
+  })
   try {
     return parseSummary(text, selectedLanguage)
   } catch (error: unknown) {
