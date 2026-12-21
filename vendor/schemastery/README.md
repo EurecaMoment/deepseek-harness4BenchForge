@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # Schemastery
 
 [![Codecov](https://img.shields.io/codecov/c/github/shigma/schemastery?style=flat-square)](https://codecov.io/gh/shigma/schemastery)

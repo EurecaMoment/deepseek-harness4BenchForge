@@ -401,6 +401,8 @@ describe('translation scope discovery', () => {
     'other/tutorial.md',
     'website/reference.md',
     'packages/example/README.txt',
+    'docs/README_zh.md',
+    'packages/example/README_zh.md',
     'vendor/example/README.md',
     'packages/example/node_modules/dependency/README.md',
     'packages/example/lib/README.md',

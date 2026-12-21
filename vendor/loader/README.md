@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # @cordisjs/plugin-loader
 
 Runtime plugin loader for Cordis. The loader owns an `EntryTree`, imports plugin

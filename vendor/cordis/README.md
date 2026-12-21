@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # Cordis
 
 Cordis is a TypeScript plugin framework for applications that need explicit

@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # Vendored Packages
 
 This directory contains source-vendored copies of the Cordis framework and its foundation libraries. They are copied into this monorepo instead of being depended on via npm, so that the harness fully owns its framework layer (auditable, patchable, pinned).

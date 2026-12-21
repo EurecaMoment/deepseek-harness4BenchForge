@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # @cordisjs/plugin-include
 
 File-backed loader tree for Cordis. The include plugin reads a YAML or JSON

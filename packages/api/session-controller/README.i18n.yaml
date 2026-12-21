@@ -3,11 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/api/session-controller/README.md
 /:
-  en: cb3f91d54eee30e5
-  zh: cb3f91d54eee30e5
-/description-host-and-client-session-control-create-resume-prompt-follow-history-and-project-live-session-state-kind-package-reference:
-  en: 5952dcb454b7167f
-  zh: 52601098553e6840
+  en: 82789442228fc62a
+  zh: f1d511ad838187de
 /session-controller:
   en: c7a4c58ea6d3437b
   zh: 45c2b472a074bb1b
@@ -15,8 +12,8 @@
   en: 4914824c347fdab5
   zh: 684a7b7fa970c39f
 /session-controller/table-of-contents:
-  en: b91b451001ea157e
-  zh: 4a0fd075aba8ae9f
+  en: 1fdf707322fb6996
+  zh: 0204f7e9d4aa3cce
 /session-controller/use-this-package:
   en: 4e86db95a6abf62c
   zh: 82c2778132b31c19
@@ -30,8 +27,8 @@
   en: 954923654eebe2dc
   zh: 6bd9a7d2ea965aed
 /session-controller/configuration:
-  en: 339d5d37c90b46f4
-  zh: 4d9e8ccab19032d4
+  en: 8f62f7183c67fc02
+  zh: 0e2db400b376629f
 /session-controller/model-experience:
   en: 30b917bf822bb4df
   zh: b0b023b5b526c317
@@ -39,8 +36,8 @@
   en: 22fc0c9dbedd3bb6
   zh: fad040ca55fd0e0a
 /session-controller/known-limitations-and-deferred-work:
-  en: 5c47962e7b431c8f
-  zh: 1052278ae64af78d
+  en: 23bc3db43e84daa6
+  zh: 0242338ac7bd24fa
 /session-controller/known-limitations-and-deferred-work/dev-note:
-  en: 34651d247c0d1bba
-  zh: 86522cb525d85ef7
+  en: e67f633dc6fe7773
+  zh: e88aeb617ffb74ea

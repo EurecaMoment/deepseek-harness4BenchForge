@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # @cordisjs/plugin-logger-console
 
 Console exporter for the built-in Cordis logger service.

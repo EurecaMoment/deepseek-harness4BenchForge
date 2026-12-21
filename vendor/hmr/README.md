@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # @cordisjs/plugin-hmr
 
 Hot module replacement for loader-managed Cordis plugins.

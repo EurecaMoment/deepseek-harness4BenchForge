@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # @cordisjs/plugin-group
 
 Loader group plugin for nesting Cordis entries.

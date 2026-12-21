@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # Pull-request approval policy
 
 ## Summary

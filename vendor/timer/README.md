@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # @cordisjs/plugin-timer
 
 Disposal-aware timer service for Cordis.

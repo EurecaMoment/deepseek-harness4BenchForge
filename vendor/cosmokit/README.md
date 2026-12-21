@@ -1,3 +1,5 @@
+[Chinese translation](README_zh.md)
+
 # cosmokit
 
 [![Codecov](https://img.shields.io/codecov/c/github/shigma/cosmokit?style=flat-square)](https://codecov.io/gh/shigma/cosmokit)
@@ -15,7 +17,7 @@ npm install cosmokit
 
 ```ts
 import cosmokit from 'cosmokit'
-``` 
+```
 
 ### Deno
 
