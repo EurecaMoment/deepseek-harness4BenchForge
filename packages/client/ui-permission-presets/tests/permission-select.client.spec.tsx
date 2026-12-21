@@ -34,6 +34,8 @@ function setup(options: {
   selection?: PermissionSelection | undefined
   catalog?: PermissionCatalog | null
   locked?: boolean
+  benchforge?: boolean
+  stageRelease?: PermissionSelectProps['stageRelease']
   select?: (preset: string) => Promise<boolean>
 } = {}) {
   const selection = createSnapshotStore<{ value: PermissionSelection | undefined }>({
@@ -42,14 +44,32 @@ function setup(options: {
   const catalog = createSnapshotStore<PermissionCatalogState>({
     value: options.catalog === undefined ? CATALOG : options.catalog,
   })
-  const useProjection = (_key: string, selector?: (value: unknown) => unknown) =>
-    bindSnapshotSelector(selection)(state => (selector ?? (value => value))(state.value))
+  const useProjection = (key: string, selector?: (value: unknown) => unknown) =>
+    bindSnapshotSelector(selection)(state => (selector ?? (value => value))(
+      key === 'agentPreset' ? options.benchforge ? 'benchforge' : undefined : state.value))
   const select = vi.fn(options.select ?? (() => Promise.resolve(true)))
+  const releaseModes = createSnapshotStore<Record<string, 'manual' | 'automatic'>>({})
+  const sessionId = 'fixture'
+  const stageRelease = options.stageRelease
   const props = {
+    sessionId,
+    useStageReleaseModes: bindSnapshotSelector(releaseModes),
     locked: options.locked ?? false,
     useProjection,
     usePermissionCatalog: bindSnapshotSelector(catalog),
     select,
+    stageRelease: stageRelease && {
+      read: async (signal: AbortSignal) => {
+        const mode = await stageRelease.read(signal)
+        releaseModes.set({ [sessionId]: mode })
+        return mode
+      },
+      select: async (choice: 'manual' | 'automatic') => {
+        const mode = await stageRelease.select(choice)
+        releaseModes.set({ [sessionId]: mode })
+        return mode
+      },
+    },
     t,
   } as unknown as PermissionSelectProps
   const view = render(<PermissionSelect {...props} />)
@@ -90,6 +110,28 @@ describe('PermissionSelect', () => {
     submitted.resolve(true)
     await act(async () => { await submitted.promise })
     expect(trigger().disabled).toBe(false)
+  })
+
+  it('splits only workspace write for BenchForge and changes its stage release without changing native permission', async () => {
+    const update = vi.fn().mockResolvedValueOnce('automatic').mockRejectedValueOnce(new Error('save failed'))
+    const { select } = setup({
+      benchforge: true,
+      stageRelease: { read: async () => 'manual', select: update },
+    })
+    await screen.findByRole('button', { name: /工作区内修改（需人类确认）/ })
+    fireEvent.click(trigger())
+    expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
+      '仅可查看', '工作区内修改（需人类确认）', '工作区内修改（不需人类确认）', '完全权限', '自动审查EXP',
+    ])
+    fireEvent.click(screen.getByRole('menuitem', { name: '工作区内修改（不需人类确认）' }))
+    await act(async () => { await Promise.resolve() })
+    expect(update).toHaveBeenCalledExactlyOnceWith('automatic')
+    expect(trigger().textContent).toBe('工作区内修改（不需人类确认）')
+    fireEvent.click(trigger())
+    fireEvent.click(screen.getByRole('menuitem', { name: '工作区内修改（需人类确认）' }))
+    expect((await screen.findByRole('alert')).textContent).toBe('阶段放行设置未更新，请重试')
+    expect(trigger().textContent).toBe('工作区内修改（不需人类确认）')
+    expect(select).not.toHaveBeenCalled()
   })
 
   it('preserves host labels and ignores the already-current row', () => {

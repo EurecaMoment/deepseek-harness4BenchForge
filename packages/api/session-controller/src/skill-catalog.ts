@@ -2,7 +2,8 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
-import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
+import type {} from '@deepseek-ai/dsh-session-query'
+import { hasQueryErrorCode } from './query-error.ts'
 import { isUserInvocable } from '@deepseek-ai/dsh-skill'
 import type {} from '@deepseek-ai/dsh-working-directory'
 import type { ScopeKey } from '@deepseek-ai/dsh-scope'
@@ -49,8 +50,7 @@ export class SessionSkillCatalog extends TypertRemoteService {
       const live = this.ctx.agents.get(sessionId)
       if (live !== undefined) cwd = await this.ctx.workingDirectory.ensure(live, signal)
     } catch (error: unknown) {
-      if (error instanceof SessionQueryError
-        && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND') {
+      if (hasQueryErrorCode(error, 'SESSION_QUERY_SESSION_NOT_FOUND')) {
         throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
       }
       throw new RemoteError(

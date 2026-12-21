@@ -30,13 +30,30 @@ export interface PanelInjected extends TreeTransferActions {
   annotate: (request: AnnotationRequest) => Promise<{ notified: boolean }>
   consumeSelection: () => void
 }
-type PanelProps = PropsRuntime<'sidebar.right.pane.tab'> &
+declare module '@deepseek-ai/dsh-client-ui-slots' {
+  interface SlotMap {
+    'timeline.reports': { kind: 'single'; scope: 'session' }
+  }
+}
+
+type ReportPanelProps = PropsRuntime<'timeline.reports'> &
   PropsLocale<'timeline'> &
   PropsStore<ReturnType<typeof createViewStore>> &
   InjectFace<PanelInjected>
+type PanelProps = PropsRuntime<'sidebar.right.pane.tab'> & ReportPanelProps
+
+export function Panel(props: PanelProps): ReactNode {
+  const { sidebar, tab } = props.useTabInfo()
+  return <PanelBody {...props} dockOpen={sidebar.expanded && tab.visible} />
+}
+
+/** Preset panels own the tab strip. Keep report navigation in the native session store. */
+export function ReportPanel(props: ReportPanelProps): ReactNode {
+  return <PanelBody {...props} reportsOnly />
+}
 
 /** Read the shared committed view; this panel owns only viewing choices. */
-export function Panel({
+function PanelBody({
   sessionId,
   useProjection,
   useStore,
@@ -49,12 +66,13 @@ export function Panel({
   requestTask,
   setPriority,
   annotate,
-  useTabInfo,
+  reportsOnly = false,
+  dockOpen,
   useSelection,
   consumeSelection,
   importTree,
   removeTree,
-}: PanelProps): ReactNode {
+}: ReportPanelProps & { reportsOnly?: boolean; dockOpen?: boolean }): ReactNode {
   const id = useId()
   const locale = useLocale(value => value.active)
   const container = useRef<HTMLDivElement>(null)
@@ -67,12 +85,12 @@ export function Panel({
   const running = useSession(value => value.running)
   const selection = useSelection(value => (value === sessionId ? value : null))
   useLayoutEffect(() => {
-    if (selection === null) return
+    if (reportsOnly || selection === null) return
     actions.update({ tree: null, tab: 'tasks', details: { tasks: [], timeline: [] } })
     consumeSelection()
-  }, [selection])
-  const tabInfo = useTabInfo()
-  const pages = state.details[state.tab]
+  }, [selection, reportsOnly])
+  const activeTab = reportsOnly ? 'timeline' : state.tab
+  const pages = state.details[activeTab]
   const page = pages.at(-1)
   const draftKey = JSON.stringify(page?.target)
   useLayoutEffect(() => {
@@ -92,7 +110,7 @@ export function Panel({
     // Child links return inside their disclosure; focus must not change the saved time position.
     control?.closest('details')?.setAttribute('open', '')
     ;(root.querySelector<HTMLElement>('.timeline-detail-scroll') ?? root).scrollTop = page.scrollTop
-    ;(control ?? root.querySelector<HTMLElement>('[role=tabpanel]'))?.focus({ preventScroll: true })
+    ;(control ?? root.querySelector<HTMLElement>('.timeline-panel-content'))?.focus({ preventScroll: true })
   }, [pages])
   const open = (target: DetailTarget) => {
     // Detail links exist only while the panel is mounted.
@@ -102,7 +120,7 @@ export function Panel({
     actions.update({
       details: {
         ...state.details,
-        [state.tab]: [
+        [activeTab]: [
           ...pages,
           {
             target,
@@ -114,65 +132,74 @@ export function Panel({
   }
   const back = (previous: (typeof pages)[number]) => {
     restore.current = previous
-    actions.update({ details: { ...state.details, [state.tab]: pages.slice(0, -1) } })
+    actions.update({ details: { ...state.details, [activeTab]: pages.slice(0, -1) } })
   }
   const tabIds = ['tasks', 'timeline'] as const
   return (
     <div
-      className="dsh-timeline"
+      className={reportsOnly ? 'dsh-timeline timeline-embedded-reports' : 'dsh-timeline'}
       data-detail={page?.target.kind}
       ref={container}
-      data-timeline-dock-open={tabInfo.sidebar.expanded && tabInfo.tab.visible}
+      data-timeline-dock-open={dockOpen}
     >
-      <header className="timeline-panel-header">
-        <span>
-          <strong>{t('title')}</strong>
-          <small>{t('guide')}</small>
-        </span>
-      </header>
-      <div className="timeline-tabs" role="tablist" aria-label={t('title')}>
-        {tabIds.map(tab => (
-          <button
-            key={tab}
-            id={`${id}-${tab}`}
-            data-tab={tab}
-            role="tab"
-            type="button"
-            aria-selected={state.tab === tab}
-            aria-controls={`${id}-content`}
-            tabIndex={state.tab === tab ? 0 : -1}
-            onClick={() => { actions.update({ tab }) }}
-            onKeyDown={(event) => {
-              const index = tabIds.indexOf(tab)
-              const next: ViewState['tab'] | undefined =
-                event.key === 'Home'
-                  ? tabIds[0]
-                  : event.key === 'End'
-                    ? tabIds[1]
-                    : event.key === 'ArrowRight' || event.key === 'ArrowLeft'
-                      ? tabIds[(index + 1) % tabIds.length]
-                      : undefined
-              if (next === undefined) return
-              event.preventDefault()
-              actions.update({ tab: next })
-              event.currentTarget.parentElement
-                ?.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)
-                ?.focus()
-            }}
-          >
-            {t(tab === 'tasks' ? 'tasks' : 'reports')}
-            {tab === 'timeline' && view !== undefined ? (
-              <span className="timeline-tab-count" aria-hidden="true">
-                {view.reports.filter(report => report.source !== 'no-activity').length}
-              </span>
-            ) : null}
-          </button>
-        ))}
-      </div>
+      {!reportsOnly && <>
+        <header className="timeline-panel-header">
+          <span>
+            <strong>{t('title')}</strong>
+            <small>{t('guide')}</small>
+          </span>
+        </header>
+        <div className="timeline-tabs" role="tablist" aria-label={t('title')}>
+          {tabIds.map(tab => (
+            <button
+              key={tab}
+              id={`${id}-${tab}`}
+              data-tab={tab}
+              role="tab"
+              type="button"
+              aria-selected={state.tab === tab}
+              aria-controls={`${id}-content`}
+              tabIndex={state.tab === tab ? 0 : -1}
+              onClick={() => { actions.update({ tab }) }}
+              onKeyDown={(event) => {
+                const index = tabIds.indexOf(tab)
+                const next: ViewState['tab'] | undefined =
+                  event.key === 'Home'
+                    ? tabIds[0]
+                    : event.key === 'End'
+                      ? tabIds[1]
+                      : event.key === 'ArrowRight' || event.key === 'ArrowLeft'
+                        ? tabIds[(index + 1) % tabIds.length]
+                        : undefined
+                if (next === undefined) return
+                event.preventDefault()
+                actions.update({ tab: next })
+                event.currentTarget.parentElement
+                  ?.querySelector<HTMLButtonElement>(`[data-tab="${next}"]`)
+                  ?.focus()
+              }}
+            >
+              {t(tab === 'tasks' ? 'tasks' : 'reports')}
+              {tab === 'timeline' && view !== undefined ? (
+                <span className="timeline-tab-count" aria-hidden="true">
+                  {view.reports.filter(report => report.source !== 'no-activity').length}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
+      </>}
       {view === undefined ? (
         <p role="status">{t('loading')}</p>
       ) : (
-        <div role="tabpanel" id={`${id}-content`} aria-labelledby={`${id}-${state.tab}`} tabIndex={0}>
+        <div
+          role={reportsOnly ? 'region' : 'tabpanel'}
+          className="timeline-panel-content"
+          id={`${id}-content`}
+          aria-label={reportsOnly ? t('reports') : undefined}
+          aria-labelledby={reportsOnly ? undefined : `${id}-${activeTab}`}
+          tabIndex={0}
+        >
           {page !== undefined ? (
             <Details
               locale={locale}
@@ -191,7 +218,7 @@ export function Panel({
               }}
               t={t}
             />
-          ) : state.tab === 'tasks' ? (
+          ) : activeTab === 'tasks' ? (
             <TaskTree
               sessionId={sessionId}
               view={view}

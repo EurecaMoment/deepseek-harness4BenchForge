@@ -100,3 +100,8 @@
 .chevronOpen {
   transform: rotate(180deg);
 }
+
+.stageReleaseError {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}

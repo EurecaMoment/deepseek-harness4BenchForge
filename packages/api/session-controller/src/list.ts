@@ -8,7 +8,8 @@ import type { ImageAttachmentLimits } from '@deepseek-ai/dsh-attachment'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle, ProjectionSnapshot } from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-session-projection-cache'
-import { SessionQueryError, type SessionRecord, type SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
+import type { SessionRecord, SessionSearchCursor } from '@deepseek-ai/dsh-session-query'
+import { hasQueryErrorCode } from './query-error.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { z } from 'zod'
 import {
@@ -246,15 +247,13 @@ export class ApiSessionList {
         } catch (error: unknown) {
           signal.throwIfAborted()
           if (requestedCursor === undefined
-            && error instanceof SessionQueryError
-            && error.code === 'SESSION_QUERY_INVALID_LIMIT'
+            && hasQueryErrorCode(error, 'SESSION_QUERY_INVALID_LIMIT')
             && requestedLimit > 1) {
             pageLimit = Math.max(1, Math.floor(requestedLimit / 2))
             continue
           }
           if (requestedCursor !== undefined
-            && error instanceof SessionQueryError
-            && error.code === 'SESSION_QUERY_STALE_CURSOR') {
+            && hasQueryErrorCode(error, 'SESSION_QUERY_STALE_CURSOR')) {
             authorized.length = 0
             acceptedIds.clear()
             seenCursors.clear()
@@ -294,7 +293,7 @@ export class ApiSessionList {
       }
     } catch (error: unknown) {
       signal.throwIfAborted()
-      if (error instanceof SessionQueryError && error.code === 'SESSION_QUERY_ABORTED') {
+      if (hasQueryErrorCode(error, 'SESSION_QUERY_ABORTED')) {
         throw new RemoteError('gateway/cancelled', 'session search was aborted', {})
       }
       throw new RemoteError('gateway/internal', `session search failed: ${String(error)}`, {})

@@ -37,7 +37,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Scoped } from '@deepseek-ai/dsh-scope'
 import { assertObjectJsonSchema } from '@deepseek-ai/dsh-tools'
-import type { ContentBlock, MessageId } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import { canonicalClientTimeZone } from '@deepseek-ai/dsh-util-time'
@@ -372,6 +372,11 @@ export class SubagentRuntime extends TypertRemoteService {
     options: SubagentSendMessageOptions,
   ): Promise<MessageId> {
     return this.requireManager().sendMessage(sender, targetId, content, options)
+  }
+
+  /** Host-owned event delivery preserves source identity and resumes the durable child. */
+  async deliverHostPrompt(targetId: SessionId, content: ContentBlock[], source: MessageSource, signal: AbortSignal): Promise<MessageId> {
+    return this.requireManager().deliverPrompt(targetId, content, { source, signal, delivery: 'steer', dedupeNotice: true })
   }
 
   /**

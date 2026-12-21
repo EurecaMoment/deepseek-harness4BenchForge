@@ -2,7 +2,6 @@ import { useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import {
   Button,
-  IconCheckOutlineRegular,
   IconChevronDownOutlineRegular,
   IconChevronRightOutlineRegular,
   IconChevronLeftOutlineRegular,
@@ -19,6 +18,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { Task, Tree, TimelineView } from '../records.ts'
 import { measureAll, prioritiesOf } from '../tasks.ts'
 import type { ViewState } from './store.ts'
+import { TaskBranches } from './TaskBranches.tsx'
 import { Progress, formatProgress } from './Progress.tsx'
 import { MINUTE_MS } from '../policy.ts'
 import type { ProgressPrecision } from '../policy.ts'
@@ -107,71 +107,6 @@ export function TaskTree({
     remaining === null ? t('unknown') : `≈${formatMinutes(Math.max(1, Math.round(remaining / MINUTE_MS)))}`
   const estimateHint = `${t('estimateCalculated')}: ${remainingText}\n\n${t('estimateHint')}`
   const collapsed = tree !== undefined && Object.hasOwn(state.collapsed, tree.id) ? state.collapsed[tree.id] : undefined
-  const rows = (parent: Task['id'] | null): ReactNode =>
-    tree?.tasks
-      .filter(item => item.parent === parent && item.status !== 'retired')
-      .map((item) => {
-        // Rows are reached through the same non-retired branches as measureAll.
-        // oxlint-disable-next-line typescript/no-non-null-assertion
-        const measure = measures.get(item.id)!
-        const nested = parents.has(item.id)
-        const expanded = !collapsed?.includes(item.id)
-        const status = measure.status
-        const priority = priorities.get(item.id) ?? null
-        return (
-          <li key={item.id}>
-            <div className="timeline-task" data-status={status}>
-              {nested ? (
-                <button
-                  className="timeline-disclosure"
-                  aria-label={item.title}
-                  aria-expanded={expanded}
-                  onClick={() => { toggle(tree.id, item.id) }}
-                >
-                  <span className="timeline-caret" data-expanded={expanded}>
-                    <IconChevronRightOutlineRegular size={14} />
-                  </span>
-                </button>
-              ) : (
-                <span className="timeline-leaf" data-status={status} aria-hidden="true">
-                  {status === 'done' ? (
-                    <IconCheckOutlineRegular size={14} />
-                  ) : (
-                    <span className="timeline-status-dot" />
-                  )}
-                </span>
-              )}
-              <button
-                className="timeline-task-title"
-                data-tree-id={tree.id}
-                data-task-id={item.id}
-                onClick={() => { openTask(tree.id, item.id) }}
-              >
-                <span>{item.title}</span>
-                <small>
-                  <Tag tone={statusTones[status]}>{t(status)}</Tag>
-                  {priority === null ? null : (
-                    <span className="timeline-priority-badge" data-priority={priority}>
-                      {priority}
-                    </span>
-                  )}
-                  {item.note ? <span className="timeline-task-note">{item.note}</span> : null}
-                </small>
-              </button>
-              <Progress
-                label={`${item.title} ${t('progress')}`}
-                value={measure.progress}
-                status={status}
-                decimals={decimals}
-                parts={measure.parts}
-                t={t}
-              />
-              <span className="timeline-percent">{formatProgress(measure.progress, decimals)}%</span>
-            </div>
-            {nested && expanded ? <ul>{rows(item.id)}</ul> : null}
-          </li>
-        )
-      })
   return (
     <section className="timeline-task-tree" aria-label={t('tasks')}>
       <nav
@@ -431,7 +366,8 @@ export function TaskTree({
               </span>
             </div>
           </div>
-          <ul className="timeline-tasks">{rows(null)}</ul>
+          <TaskBranches tree={tree} collapsed={collapsed} parents={parents} measures={measures} priorities={priorities}
+            decimals={decimals} toggle={toggle} openTask={openTask} t={t} />
         </>
       )}
     </section>

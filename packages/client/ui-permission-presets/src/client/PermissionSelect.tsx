@@ -20,6 +20,8 @@ import {
   displayPermissionPreset,
   FULL_ACCESS_PRESET as FULL_ACCESS,
 } from './presentation.ts'
+import { STAGE_RELEASE_MODES, stageReleaseChoice, stageReleaseMode, WORKSPACE_WRITE } from './stage-release.ts'
+import type { StageReleaseMode } from './stage-release.ts'
 import css from './PermissionSelect.module.css'
 
 /* Permission glyphs follow currentColor so the trigger and menu rows tint the
@@ -63,9 +65,16 @@ export interface PermissionSelectInjected {
   hooks: {
     /** One process catalog shared with the slash popup. */
     permissionCatalog: HostObservable<PermissionCatalogState>
+    /** Saved stage-release preferences shared across the permission pickers. */
+    stageReleaseModes: HostObservable<Readonly<Record<string, StageReleaseMode | undefined>>>
   }
   /** Submit one current-session preset through the existing command writer. */
   select: (preset: string) => Promise<boolean>
+  /** Stage-release preference supported by BenchForge sessions in this client. */
+  stageRelease?: {
+    read(signal: AbortSignal): Promise<StageReleaseMode>
+    select(mode: StageReleaseMode): Promise<StageReleaseMode>
+  }
 }
 
 /** Complete props derived from the conversation slot, injected hooks, and locale. */
@@ -75,9 +84,24 @@ export type PermissionSelectProps =
   & PropsLocale<typeof PERMISSION_ACCESS_NS>
 
 export function PermissionSelect({
-  locked, select, usePermissionCatalog, useProjection, t,
+  locked, select, sessionId, stageRelease, usePermissionCatalog, useProjection, useStageReleaseModes, t,
 }: PermissionSelectProps) {
   const selection = useProjection('permissions')
+  const isBenchForge = useProjection('agentPreset') === 'benchforge' && stageRelease !== undefined
+  const releaseMode = useStageReleaseModes(state => state[sessionId])
+  const [release, setRelease] = useState<{ loading?: boolean; error?: boolean }>({})
+  useEffect(() => {
+    if (!isBenchForge || stageRelease === undefined) return
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort('timeout'), 10_000)
+    setRelease({ loading: true })
+    void stageRelease.read(controller.signal).then(() => {
+      if (!controller.signal.aborted) setRelease({})
+    }, () => {
+      if (!controller.signal.aborted || controller.signal.reason === 'timeout') setRelease({ error: true })
+    }).finally(() => { clearTimeout(timeout) })
+    return () => { clearTimeout(timeout); controller.abort() }
+  }, [isBenchForge, stageRelease])
   const catalog = usePermissionCatalog(state => state.value)
   const [pick, setPick] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -94,19 +118,29 @@ export function PermissionSelect({
 
   if (selection === undefined || catalog === null) return null
 
-  const currentValue = pick !== null && catalog.options.some(option => option.value === pick)
-    ? pick : selection.currentValue
+  const pendingRelease = pick === null ? undefined : stageReleaseMode(pick)
+  const activeRelease = isBenchForge ? pendingRelease ?? releaseMode : undefined
+  const currentValue = pendingRelease !== undefined ? WORKSPACE_WRITE
+    : pick !== null && catalog.options.some(option => option.value === pick) ? pick : selection.currentValue
+  const selectedId = currentValue === WORKSPACE_WRITE && activeRelease !== undefined
+    ? stageReleaseChoice(activeRelease) : currentValue
   const current = catalog.options.find(option => option.value === currentValue)
-  const currentLabel = current === undefined
-    ? permissionLabel(currentValue, currentValue, t)
-    : permissionLabel(current.value, current.name, t)
+  const currentLabel = selectedId !== currentValue && activeRelease !== undefined
+    ? t(`stageRelease.${activeRelease}`)
+    : permissionLabel(currentValue, current?.name ?? currentValue, t)
   const busy = pick !== null || confirmation !== null
 
-  const items: MenuEntry[] = catalog.options.map((option) => {
+  const items: MenuEntry[] = catalog.options.flatMap((option): MenuEntry[] => {
+    if (isBenchForge && option.value === WORKSPACE_WRITE) {
+      return STAGE_RELEASE_MODES.map(mode => ({
+        id: stageReleaseChoice(mode), label: t(`stageRelease.${mode}`),
+        icon: permissionGlyph(WORKSPACE_WRITE), disabled: release.loading === true,
+      }))
+    }
     const icon = permissionGlyph(option.value)
     const label = permissionLabel(option.value, option.name, t)
     const badge = optionBadge(option.value, t)
-    return {
+    return [{
       id: option.value,
       label: badge === undefined
         ? label
@@ -117,19 +151,26 @@ export function PermissionSelect({
           </span>
         ),
       ...icon === undefined ? {} : { icon },
-    }
+    }]
   })
 
   const submit = (id: string): void => {
     setPick(id)
-    void select(id)
-      .catch(() => false)
-      .then(() => { setPick(null) })
+    const mode = stageReleaseMode(id)
+    if (isBenchForge && stageRelease !== undefined && mode !== undefined) {
+      setRelease({})
+      void stageRelease.select(mode).catch(() => { setRelease({ error: true }) })
+        .finally(() => { setPick(null) })
+    } else {
+      void select(id)
+        .catch(() => false)
+        .then(() => { setPick(null) })
+    }
   }
 
   const choose = (id: string): void => {
     setOpen(false)
-    if (id === selection.currentValue) return
+    if (id === selectedId) return
     if (id === FULL_ACCESS || id === AUTO_REVIEW) {
       setAcknowledged(false)
       setConfirmation(id)
@@ -166,7 +207,7 @@ export function PermissionSelect({
       <Menu
         open={open}
         items={items}
-        selectedId={currentValue}
+        selectedId={selectedId}
         onSelect={choose}
         onClose={() => { setOpen(false) }}
         side="top"
@@ -190,6 +231,7 @@ export function PermissionSelect({
           </button>
         }
       />
+      {isBenchForge && release.error && <span role="alert" className={css.stageReleaseError}>{t('stageRelease.error')}</span>}
       {confirmation !== null && (
         <RiskConfirmation
           open

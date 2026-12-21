@@ -209,11 +209,11 @@ export class BrowserAuth {
   private readonly maxAgeMilliseconds: number
 
   private constructor(
-    processOwner: object,
+    launchToken: string,
     private readonly secret: Buffer,
     maxAgeDays: number,
   ) {
-    this.launchToken = processLaunchToken(processOwner)
+    this.launchToken = launchToken
     this.maxAgeMilliseconds = maxAgeDays * DAY_MILLISECONDS
     if (!Number.isSafeInteger(this.maxAgeMilliseconds)
       || !Number.isSafeInteger(Date.now() + this.maxAgeMilliseconds)) {
@@ -233,8 +233,19 @@ export class BrowserAuth {
     processOwner: object,
     credentials: CredentialProvider,
     maxAgeDays: number,
+    reuseLaunchToken = false,
   ): Promise<BrowserAuth> {
-    return new BrowserAuth(processOwner, await initializeSecret(credentials), maxAgeDays)
+    let token: string
+    if (reuseLaunchToken) {
+      const key = credentialKey('client-connection', 'browser-launch-token')
+      const record = await credentials.readRecord(key)
+      const value = storedSecret(record)
+      if (value === undefined) throw new Error('Configured browser launch token is missing')
+      token = encodeBase64Url(value)
+    } else {
+      token = processLaunchToken(processOwner)
+    }
+    return new BrowserAuth(token, await initializeSecret(credentials), maxAgeDays)
   }
 
   /**

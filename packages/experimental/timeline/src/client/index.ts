@@ -14,7 +14,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
-import { Panel } from './Panel.tsx'
+import { Panel, ReportPanel } from './Panel.tsx'
 import type { PanelInjected } from './Panel.tsx'
 import { TaskDock } from './TaskDock.tsx'
 import type { TaskDockInjected } from './TaskDock.tsx'
@@ -22,6 +22,11 @@ import { createSettingsStore, createViewStore } from './store.ts'
 import { Settings } from './Settings.tsx'
 import { TimelineIcon } from './TimelineIcon.tsx'
 import { TaskCard } from './TaskCard.tsx'
+import { TaskBranches } from './TaskBranches.tsx'
+import { Progress, formatProgress } from './Progress.tsx'
+import { measureAll, prioritiesOf } from '../tasks.ts'
+
+const treePresentation = { TaskBranches, Progress, formatProgress, measureAll, prioritiesOf }
 import type { TaskCardInjected } from './TaskCard.tsx'
 import type { SettingsInjected } from './Settings.tsx'
 import { dictionaries } from './locales.ts'
@@ -31,6 +36,14 @@ import { startMinuteClock } from './clock.ts'
 import type { Config } from '../config.ts'
 import { createTaskRequester } from './actions.ts'
 import { TIMELINE_CHANNEL, TIMELINE_LOCALE } from '../protocol.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Events {
+    /** Allow a preset to route the composer strip into its own task and evidence panel. */
+    'timeline/tree-presentation'(): typeof treePresentation | undefined
+    'timeline/composer-target'(sessionId: SessionId): string | undefined
+  }
+}
 
 // Leave the conversation visible when the sidebar would take over a narrow window.
 const SIDEBAR_AUTO_OPEN_QUERY = '(width > 768px)'
@@ -80,10 +93,12 @@ export function apply(ctx: Context): void {
       controller.abort()
     }
   }, 'timeline: browser language')
+  ctx.on('timeline/tree-presentation', () => treePresentation)
   const sessions = ctx.get('sessions') as ISessions
   const sidebar = ctx.sidebarRight
-  const isSidebarOpen = (sessionId: SessionId) =>
-    sidebar.mounted.getSnapshot() === sessionId && sidebar.isExpanded() && sidebar.active()?.kind === 'timeline'
+  const dockTarget = (sessionId: SessionId) => ctx.bail('timeline/composer-target', sessionId) ?? 'timeline'
+  const isSidebarOpen = (sessionId: SessionId, kind = dockTarget(sessionId)) =>
+    sidebar.mounted.getSnapshot() === sessionId && sidebar.isExpanded() && sidebar.active()?.kind === kind
   const openTaskTree = (sessionId: SessionId) => {
     selection.set(sessionId)
     sidebar.openTabIn(sessionId, 'timeline')
@@ -98,6 +113,25 @@ export function apply(ctx: Context): void {
   })
   const settings = ctx.configForms.get<Config>(TIMELINE_CONFIG_ID)
   const viewStore = createViewStore()
+  const panelEnvironment = (sessionId: SessionId): PanelInjected => ({
+    hooks: { clock, settings, selection, locale: ctx.locale },
+    consumeSelection: () => {
+      if (selection.getSnapshot() === sessionId) selection.set(null)
+    },
+    requestTask: request => requests.send(sessionId, request),
+    setPriority: request => requests.setPriority(sessionId, request),
+    annotate: request => requests.annotate(sessionId, request),
+    importTree: request => requests.importTree(sessionId, request),
+    removeTree: tree => requests.removeTree(sessionId, tree),
+  })
+  ctx.slots.inject('timeline.reports', () =>
+    ctx.slots.register({
+      name: 'timeline.reports',
+      locale: 'timeline',
+      store: viewStore,
+      inject: panelEnvironment,
+    }, ReportPanel),
+  )
   ctx.slots.inject('tool.call.toolview', () =>
     ctx.slots.register(
       {
@@ -211,7 +245,9 @@ export function apply(ctx: Context): void {
           !isSidebarOpen(sessionId) &&
           matchMedia(SIDEBAR_AUTO_OPEN_QUERY).matches
         ) {
-          openTaskTree(sessionId)
+          const kind = dockTarget(sessionId)
+          if (kind === 'timeline') openTaskTree(sessionId)
+          else sidebar.openTabIn(sessionId, kind)
         }
       }
       const stopTree = source.subscribe(observeTree)
@@ -236,17 +272,7 @@ export function apply(ctx: Context): void {
         key: id,
         locale: 'timeline',
         store: viewStore,
-        inject: (sessionId): PanelInjected => ({
-          hooks: { clock, settings, selection, locale: ctx.locale },
-          consumeSelection: () => {
-            if (selection.getSnapshot() === sessionId) selection.set(null)
-          },
-          requestTask: request => requests.send(sessionId, request),
-          setPriority: request => requests.setPriority(sessionId, request),
-          annotate: request => requests.annotate(sessionId, request),
-          importTree: request => requests.importTree(sessionId, request),
-          removeTree: tree => requests.removeTree(sessionId, tree),
-        }),
+        inject: panelEnvironment,
       },
       Panel,
     ),
@@ -262,9 +288,10 @@ export function apply(ctx: Context): void {
         inject: (sessionId): TaskDockInjected => ({
           hooks: { settings },
           removeTree: tree => requests.removeTree(sessionId, tree, true),
+          hasPresetTarget: () => dockTarget(sessionId) !== 'timeline',
           toggleSidebar: (showingTree) => {
             if (showingTree && isSidebarOpen(sessionId)) sidebar.toggleExpanded()
-            else sidebar.openTabIn(sessionId, 'timeline')
+            else sidebar.openTabIn(sessionId, dockTarget(sessionId))
           },
         }),
       },

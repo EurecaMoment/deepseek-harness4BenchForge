@@ -35,6 +35,7 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type { CommandUiContract, SelectOption } from '@deepseek-ai/dsh-client-ui-commands/client'
 import type { ClientSessionContext } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { PermissionCatalogDirectory } from './catalog.ts'
 import { PermissionSelect } from './PermissionSelect.tsx'
 import type { PermissionSelectInjected } from './PermissionSelect.tsx'
@@ -47,6 +48,8 @@ import {
   AUTO_REVIEW_PRESET, displayPermissionPreset, FULL_ACCESS_PRESET,
 } from './presentation.ts'
 import { PermissionPresetSettingsController } from './settings-store.ts'
+import { requestStageRelease, STAGE_RELEASE_MODES, stageReleaseChoice, stageReleaseMode, WORKSPACE_WRITE } from './stage-release.ts'
+import type { StageReleaseMode } from './stage-release.ts'
 
 export type { PermissionRowInjected, PermissionRowProps } from './PermissionRow.tsx'
 export type { PermissionCatalogState } from './catalog.ts'
@@ -79,30 +82,36 @@ function optionsOf(
   catalog: PermissionCatalog,
   currentValue: string,
   t: TranslateNS<typeof PERMISSION_ACCESS_NS>,
+  release?: StageReleaseMode | null,
 ): SelectOption[] {
   return catalog.options
-    .map(option => ({
-      id: option.value,
-      label: option.value === AUTO_REVIEW_PRESET
-        ? t('auto.label')
-        : displayPermissionPreset(option.value, option.name, t),
-      ...(option.value === AUTO_REVIEW_PRESET ? { badge: t('auto.badge') } : {}),
-      ...(option.value === AUTO_REVIEW_PRESET
-        ? { detail: t('auto.description') }
-        : option.description !== undefined ? { detail: option.description } : {}),
-      ...(option.value === currentValue ? { active: true } : {}),
-      ...(option.value === FULL_ACCESS_PRESET || option.value === AUTO_REVIEW_PRESET
-        ? {
-          confirmation: {
-            title: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.title' : 'confirm.title'),
-            description: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.description' : 'confirm.description'),
-            acknowledgeLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.acknowledge' : 'confirm.acknowledge'),
-            cancelLabel: t('confirm.cancel'),
-            confirmLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.enable' : 'confirm.enable'),
-          },
-        }
-        : {}),
-    }))
+    .flatMap(option => option.value === WORKSPACE_WRITE && release !== undefined
+      ? STAGE_RELEASE_MODES.map(mode => ({
+        id: stageReleaseChoice(mode), label: t(`stageRelease.${mode}`),
+        ...(currentValue === WORKSPACE_WRITE && mode === release ? { active: true } : {}),
+      }))
+      : [{
+        id: option.value,
+        label: option.value === AUTO_REVIEW_PRESET
+          ? t('auto.label')
+          : displayPermissionPreset(option.value, option.name, t),
+        ...(option.value === AUTO_REVIEW_PRESET ? { badge: t('auto.badge') } : {}),
+        ...(option.value === AUTO_REVIEW_PRESET
+          ? { detail: t('auto.description') }
+          : option.description !== undefined ? { detail: option.description } : {}),
+        ...(option.value === currentValue ? { active: true } : {}),
+        ...(option.value === FULL_ACCESS_PRESET || option.value === AUTO_REVIEW_PRESET
+          ? {
+            confirmation: {
+              title: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.title' : 'confirm.title'),
+              description: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.description' : 'confirm.description'),
+              acknowledgeLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.acknowledge' : 'confirm.acknowledge'),
+              cancelLabel: t('confirm.cancel'),
+              confirmLabel: t(option.value === AUTO_REVIEW_PRESET ? 'auto.confirm.enable' : 'confirm.enable'),
+            },
+          }
+          : {}),
+      }])
 }
 
 /**
@@ -139,6 +148,29 @@ export function apply(ctx: ClientContext): void {
     }
     if (!result.value.matched) throw new Error('the host offers no /permission command')
     return true
+  }
+
+  const releaseModes = createSnapshotStore<Readonly<Record<string, StageReleaseMode | undefined>>>({})
+  const publishRelease = (sessionId: SessionId, mode: StageReleaseMode): StageReleaseMode => {
+    releaseModes.set({ ...releaseModes.getSnapshot(), [sessionId]: mode })
+    return mode
+  }
+  const readRelease = async (sessionId: SessionId, signal?: AbortSignal): Promise<StageReleaseMode> => {
+    const previous = releaseModes.getSnapshot()[sessionId]
+    const mode = await requestStageRelease(sessionId, undefined, signal)
+    signal?.throwIfAborted()
+    const current = releaseModes.getSnapshot()[sessionId]
+    // A read that overlaps a successful selection must not replace its newer response.
+    return current !== previous && current !== undefined ? current : publishRelease(sessionId, mode)
+  }
+  const selectRelease = async (sessionId: SessionId, mode: StageReleaseMode): Promise<StageReleaseMode> => {
+    const live = sessions.binding(sessionId)?.session
+    if (live?.projections.faceOf('agentPreset').getSnapshot() !== 'benchforge') {
+      throw new Error('BenchForge stage release is unavailable in this session')
+    }
+    const saved = publishRelease(sessionId, await requestStageRelease(sessionId, mode))
+    if (selectionOf(live)?.currentValue !== WORKSPACE_WRITE) await submit(sessionId, WORKSPACE_WRITE)
+    return saved
   }
 
   const catalog = new PermissionCatalogDirectory(ctx)
@@ -178,8 +210,12 @@ export function apply(ctx: ClientContext): void {
     name: 'conversation.input.permission',
     locale: PERMISSION_ACCESS_NS,
     inject: (sessionId: SessionId): PermissionSelectInjected => ({
-      hooks: { permissionCatalog: catalog.store },
+      hooks: { permissionCatalog: catalog.store, stageReleaseModes: releaseModes },
       select: preset => submit(sessionId, preset),
+      stageRelease: {
+        read: signal => readRelease(sessionId, signal),
+        select: mode => selectRelease(sessionId, mode),
+      },
     }),
   }, PermissionSelect))
 
@@ -192,11 +228,18 @@ export function apply(ctx: ClientContext): void {
     ui: {
       kind: 'popupSelect',
       options: async (session) => {
-        const selection = selectionOf(sessionFor(session))
+        const live = sessionFor(session)
+        const selection = selectionOf(live)
         if (selection === undefined) throw new Error('permission presets are not available on this host')
-        return optionsOf(await catalog.load(), selection.currentValue, t)
+        const release = live?.projections.faceOf('agentPreset').getSnapshot() === 'benchforge'
+          ? await readRelease(session.sessionId).catch(() => null) : undefined
+        return optionsOf(await catalog.load(), selection.currentValue, t, release)
       },
-      onSelect: (option, session) => submit(session.sessionId, option.id).then(() => undefined),
+      onSelect: async (option, session) => {
+        const mode = stageReleaseMode(option.id)
+        if (mode === undefined) await submit(session.sessionId, option.id)
+        else await selectRelease(session.sessionId, mode)
+      },
     },
   }), 'ui-permission: /permission decoration')
 }

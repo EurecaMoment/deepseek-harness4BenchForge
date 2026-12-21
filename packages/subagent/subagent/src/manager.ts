@@ -57,6 +57,8 @@ type ChildDeliveryOptions = {
   readonly authorize?: () => void
   /** Record successful inbox admission before another asynchronous operation can intervene. */
   readonly onAccepted?: () => void
+  /** Stable Host-source identity for durable event redelivery. */
+  readonly dedupeNotice?: boolean
 }
 
 /** Package-private hooks supplied by the owning service. */
@@ -629,7 +631,7 @@ export class SubagentManager {
   async deliverPrompt(
     childId: SessionId,
     content: ContentBlock[],
-    options: Pick<ChildDeliveryOptions, 'delivery' | 'source' | 'signal'>,
+    options: Pick<ChildDeliveryOptions, 'delivery' | 'source' | 'signal' | 'dedupeNotice'>,
   ): Promise<MessageId> {
     options.signal.throwIfAborted()
     let root = this.resident.get(childId)?.root
@@ -1313,10 +1315,18 @@ export class SubagentManager {
     options: ChildDeliveryOptions,
     parent: Agent,
   ): MessageId {
-    const message = createUserMessage({ content, source: options.source })
+    const agent = requireLocalActivation(activation).handle.agent
+    const noticeKey = options.dedupeNotice && 'noticeKey' in options.source ? options.source.noticeKey : undefined
+    const pending = typeof noticeKey === 'string' ? [...agent.inbox.nextTurn, ...agent.inbox.nextStep].find(item =>
+      'noticeKey' in item.source && item.source.noticeKey === noticeKey) : undefined
+    const message = pending ?? createUserMessage({ content, source: options.source })
     options.signal.throwIfAborted()
     options.authorize?.()
     this.assertAdmitting(parent)
+    if (pending && agent.status === 'running') return pending.id
+    // A cold-restored Agent may have persisted input but no driver. Requeue its
+    // existing message identity so one durable notice wakes it exactly once.
+    if (pending && requireLocalActivation(activation).structured?.acceptsInput() !== false) agent.inbox.remove(pending.id)
     try {
       this.deliver(activation, message, options.delivery)
     } finally {

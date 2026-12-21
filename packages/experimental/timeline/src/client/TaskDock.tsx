@@ -22,6 +22,7 @@ export interface TaskDockInjected extends Pick<TreeTransferActions, 'removeTree'
   hooks: {
     settings: ObservableSnapshot<ConfigFormSnapshot<Config>>
   }
+  hasPresetTarget?: () => boolean
   toggleSidebar: (showingTree: boolean) => void
 }
 type TaskDockProps = PropsRuntime<'conversation.input.dock'> &
@@ -38,6 +39,7 @@ export function TaskDock({
   useSettings,
   useSession,
   toggleSidebar,
+  hasPresetTarget,
   removeTree,
   t,
 }: TaskDockProps): ReactNode {
@@ -77,7 +79,10 @@ export function TaskDock({
     <section className="timeline-dock" aria-label={t('tasks')} data-current-tree={showingTree}>
       <div className="timeline-dock-bar" data-status={overall?.status ?? 'pending'}>
         <Tooltip label={tree.title} side="top" portal delayMs={500}>
-          <span className="timeline-dock-title">{tree.title}</span>
+          {hasPresetTarget?.() ? (
+            <button type="button" className="timeline-dock-title timeline-dock-link"
+              onClick={() => { toggle(tree) }}>{tree.title}</button>
+          ) : <span className="timeline-dock-title">{tree.title}</span>}
         </Tooltip>
         <Progress
           value={progress}
