@@ -112,6 +112,28 @@ describe('PermissionSelect', () => {
     expect(trigger().disabled).toBe(false)
   })
 
+  it('keeps a failed initial release read out of the composer and retries from the menu', async () => {
+    const read = vi.fn()
+      .mockRejectedValueOnce(new Error('new conversation not registered'))
+      .mockRejectedValueOnce(new Error('temporarily unavailable'))
+      .mockResolvedValueOnce('automatic')
+    const save = vi.fn()
+    setup({ benchforge: true, stageRelease: { read, select: save } })
+    await act(async () => { await Promise.resolve() })
+    expect(trigger().textContent).toBe('工作区内修改')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByText(/暂时无法读取当前阶段放行模式/)).toBeNull()
+
+    fireEvent.click(trigger())
+    await screen.findByText(/暂时无法读取当前阶段放行模式/)
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(trigger())
+    fireEvent.click(trigger())
+    await screen.findByRole('button', { name: /工作区内修改（不需人类确认）/ })
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(save).not.toHaveBeenCalled()
+  })
+
   it('splits only workspace write for BenchForge and changes its stage release without changing native permission', async () => {
     const update = vi.fn().mockResolvedValueOnce('automatic').mockRejectedValueOnce(new Error('save failed'))
     const { select } = setup({

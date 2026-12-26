@@ -89,19 +89,21 @@ export function PermissionSelect({
   const selection = useProjection('permissions')
   const isBenchForge = useProjection('agentPreset') === 'benchforge' && stageRelease !== undefined
   const releaseMode = useStageReleaseModes(state => state[sessionId])
-  const [release, setRelease] = useState<{ loading?: boolean; error?: boolean }>({})
+  const [releaseRead, setReleaseRead] = useState<'loading' | 'failed' | undefined>()
+  const [releaseSaveFailed, setReleaseSaveFailed] = useState(false)
+  const [releaseRetry, setReleaseRetry] = useState(0)
   useEffect(() => {
     if (!isBenchForge || stageRelease === undefined) return
     const controller = new AbortController()
     const timeout = setTimeout(() => controller.abort('timeout'), 10_000)
-    setRelease({ loading: true })
+    setReleaseRead('loading')
     void stageRelease.read(controller.signal).then(() => {
-      if (!controller.signal.aborted) setRelease({})
+      if (!controller.signal.aborted) setReleaseRead(undefined)
     }, () => {
-      if (!controller.signal.aborted || controller.signal.reason === 'timeout') setRelease({ error: true })
+      if (!controller.signal.aborted || controller.signal.reason === 'timeout') setReleaseRead('failed')
     }).finally(() => { clearTimeout(timeout) })
     return () => { clearTimeout(timeout); controller.abort() }
-  }, [isBenchForge, stageRelease])
+  }, [isBenchForge, stageRelease, sessionId, releaseRetry])
   const catalog = usePermissionCatalog(state => state.value)
   const [pick, setPick] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
@@ -134,7 +136,7 @@ export function PermissionSelect({
     if (isBenchForge && option.value === WORKSPACE_WRITE) {
       return STAGE_RELEASE_MODES.map(mode => ({
         id: stageReleaseChoice(mode), label: t(`stageRelease.${mode}`),
-        icon: permissionGlyph(WORKSPACE_WRITE), disabled: release.loading === true,
+        icon: permissionGlyph(WORKSPACE_WRITE), disabled: releaseRead === 'loading',
       }))
     }
     const icon = permissionGlyph(option.value)
@@ -158,8 +160,11 @@ export function PermissionSelect({
     setPick(id)
     const mode = stageReleaseMode(id)
     if (isBenchForge && stageRelease !== undefined && mode !== undefined) {
-      setRelease({})
-      void stageRelease.select(mode).catch(() => { setRelease({ error: true }) })
+      setReleaseSaveFailed(false)
+      void stageRelease.select(mode).then(
+        () => { setReleaseRead(undefined) },
+        () => { setReleaseSaveFailed(true) },
+      )
         .finally(() => { setPick(null) })
     } else {
       void select(id)
@@ -219,7 +224,10 @@ export function PermissionSelect({
             aria-label={t('mode', { name: currentLabel })}
             title={current === undefined ? undefined : optionDescription(current, t)}
             disabled={locked || busy}
-            onClick={() => { setOpen(!open) }}
+            onClick={() => {
+              if (!open && isBenchForge && releaseRead === 'failed') setReleaseRetry(attempt => attempt + 1)
+              setOpen(!open)
+            }}
           >
             {permissionGlyph(currentValue) !== undefined && (
               <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue)}</span>
@@ -231,7 +239,10 @@ export function PermissionSelect({
           </button>
         }
       />
-      {isBenchForge && release.error && <span role="alert" className={css.stageReleaseError}>{t('stageRelease.error')}</span>}
+      {isBenchForge && releaseSaveFailed
+        && <span role="alert" className={css.stageReleaseError}>{t('stageRelease.error')}</span>}
+      {isBenchForge && open && releaseRead === 'failed' && !releaseSaveFailed
+        && <span role="status" className={css.stageReleaseError}>{t('stageRelease.readError')}</span>}
       {confirmation !== null && (
         <RiskConfirmation
           open

@@ -145,6 +145,15 @@ export class Entry {
     if (this.fiber?.uid) {
       const changes = Object.keys({ ...this.options, ...legacy })
         .filter(key => !deepEqual(this.options[key], legacy[key], key === 'config'))
+      if (changes.includes('name')) {
+        // Updating config restarts the current callback. A new name must import its own module.
+        await this.parent.tree.import(this.options.name, this.getOuterStack)
+        this.context.emit('loader/partial-dispose', this, legacy, true)
+        await this.fiber.dispose()
+        this.fiber = undefined
+        await this.init()
+        return
+      }
       // Only an active fiber in an unchanged context takes volatile-only config changes without a remount.
       const volatileOnly = changes.length === 1 && changes[0] === 'config'
         && this.fiber.state === FiberState.ACTIVE && Object.getPrototypeOf(this.ctx) === this.parent.ctx
